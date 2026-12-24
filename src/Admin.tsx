@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import { rpc, Info, Party } from "./api";
 import { usePoll, Cards, beep, unlockSound } from "./App";
 
-const TEACHERS = ["KAYON", "Mr. Zerihun", "Mr. Anwan"];
+const TEACHERS = ["Student.Kayon", "Mr. Zerihun", "Mr. Andualem"];
 const COLORS = ["#0071e3", "#1f9d55", "#e8890c", "#8e44ec", "#e0393e", "#5b6b7f"];
 const at = (d: string | number) => new Date(d).toLocaleTimeString("en-GB", { timeZone: "Africa/Addis_Ababa", hour: "2-digit", minute: "2-digit" });
 
