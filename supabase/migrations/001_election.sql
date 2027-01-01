@@ -4,10 +4,10 @@ create table sessions(token uuid primary key default gen_random_uuid(), account_
 create table students(id serial primary key, class_id int references accounts, name text, voted boolean default false);
 create table parties(id int primary key, name text, leader text, logo text);
 create table ballots(id uuid primary key default gen_random_uuid(), party_id int references parties, minute timestamptz);
-create table election(one boolean primary key default true check(one), status text default 'ready', starts_at timestamptz default '2027-01-01 08:00+03', ends_at timestamptz default '2027-01-01 09:00+03', paused_at timestamptz);
+create table election(one boolean primary key default true check(one), status text default 'ready', starts_at timestamptz default now()+interval '30 days', ends_at timestamptz default now()+interval '30 days 60 minutes', paused_at timestamptz);
 create table logs(id bigserial primary key, at timestamptz default now(), who text, what text);
 insert into election default values;
-insert into parties select i,'Party '||i,'Leader '||i,'/logos/'||i||'.png' from generate_series(1,8) i;
+insert into parties select i,'Party '||i,'Leader '||i,'/logos/'||i||'.svg' from generate_series(1,8) i;
 
 create function no_edit() returns trigger language plpgsql as $$begin raise exception 'Log is read only'; end$$;
 create trigger logs_locked before update or delete or truncate on logs execute function no_edit();
@@ -79,12 +79,14 @@ create function control(t uuid,act text,start_time timestamptz default null) ret
 declare a accounts:=who(t); e election; begin
  if a.role<>'admin' then raise exception 'Admin only'; end if;
  select * into e from election for update;
- if act='schedule' and phase()='ready' then update election set starts_at=start_time, ends_at=start_time+interval '60 min';
- elsif act='start' and phase()='ready' then update election set status='running', starts_at=now(), ends_at=now()+interval '60 min';
- elsif act='pause' and phase()='running' then update election set status='paused', paused_at=now();
- elsif act='resume' and phase()='paused' then update election set status='running', ends_at=ends_at+(now()-paused_at), paused_at=null;
- elsif act='stop' and phase() in('running','paused') then update election set status='stopped', ends_at=now(), paused_at=null;
+ if act='schedule' and phase()='ready' then update election set starts_at=start_time, ends_at=start_time+interval '60 min' where one;
+ elsif act='start' and phase()='ready' then update election set status='running', starts_at=now(), ends_at=now()+interval '60 min' where one;
+ elsif act='pause' and phase()='running' then update election set status='paused', paused_at=now() where one;
+ elsif act='resume' and phase()='paused' then update election set status='running', ends_at=ends_at+(now()-paused_at), paused_at=null where one;
+ elsif act='stop' and phase() in('running','paused') then update election set status='stopped', ends_at=now(), paused_at=null where one;
  else raise exception 'Not possible right now'; end if;
  insert into logs(who,what) values(a.username,act); end$$;
 
 revoke execute on function who(uuid), phase(), no_edit() from public, anon, authenticated;
+
+notify pgrst, 'reload schema';

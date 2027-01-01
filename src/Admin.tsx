@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, FormEvent } from "react";
 import * as XLSX from "xlsx";
 import { rpc, Info, Party } from "./api";
 import { usePoll, Cards, beep, unlockSound } from "./App";
@@ -36,6 +36,29 @@ function TestRun({ parties, done }: { parties: Party[]; done: () => void }) {
   </>);
 }
 
+function AddStudent({ token, classes }: { token: string; classes: any[] }) {
+  const [name, setName] = useState(""); const [cid, setCid] = useState("");
+  const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault(); setBusy(true); setMsg("");
+    try {
+      await rpc("add_student", { t: token, cid: Number(cid), full_name: name });
+      setMsg(`${name.trim()} was added to ${classes.find(c => c.id === Number(cid))?.label}`); setName("");
+    } catch (err: any) { setMsg(err.message); }
+    setBusy(false);
+  };
+  return (<form className="controls panel" onSubmit={submit}>
+    <strong>Add a missing student</strong>
+    <input placeholder="Full name" aria-label="Full name" value={name} onChange={e => setName(e.target.value)} />
+    <select aria-label="Class" value={cid} onChange={e => setCid(e.target.value)} style={{ minHeight: 48, borderRadius: 12, padding: "0 12px" }}>
+      <option value="">Choose class</option>
+      {classes.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+    </select>
+    <button disabled={busy || !name.trim() || !cid}>Add student</button>
+    <span role="status">{msg}</span>
+  </form>);
+}
+
 export default function Admin({ token, info }: { token: string; info: Info }) {
   const fetcher = useCallback(() => rpc("admin_data", { t: token }), [token]);
   const { data, error } = usePoll<any>(fetcher, 1000);
@@ -46,7 +69,10 @@ export default function Admin({ token, info }: { token: string; info: Info }) {
   if (testing && !live) return <TestRun parties={info.parties} done={() => setTesting(false)} />;
   const act = (a: string) => { if (a === "stop" && !window.confirm("Stop the election for every device? This cannot be undone.")) return;
     rpc("control", { t: token, act: a, start_time: start ? start + ":00+03:00" : null }).then(() => setMsg("Done"), e => setMsg(e.message)); };
-  const { classes, tally, minutes, students, logs } = data;
+  const { classes, tally, minutes, logs } = data;
+  const everyone = data.students;
+  const students = everyone.filter((s: any) => !s.teacher);
+  const teachersVoted = everyone.filter((s: any) => s.teacher && s.voted).length;
   const total = students.length, voted = students.filter((s: any) => s.voted).length;
   const percent = Math.round((voted / Math.max(1, total)) * 100);
   const sum = (from: number, to: number, id?: number) => minutes.filter((m: any) => { const t = Date.parse(m.minute); return t >= from && t < to && (!id || m.party_id === id); }).reduce((n: number, m: any) => n + m.n, 0);
@@ -62,7 +88,7 @@ export default function Admin({ token, info }: { token: string; info: Info }) {
   const excel = () => {
     const wb = XLSX.utils.book_new();
     const add = (n: string, rows: object[]) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), n);
-    const list = students.map((s: any) => ({ Class: s.class, Student: s.name, Status: s.voted ? "Voted" : "Not voted" }));
+    const list = everyone.map((s: any) => ({ Class: s.class, Name: s.name, Role: s.teacher ? "Teacher" : "Student", Status: s.voted ? "Voted" : "Not voted" }));
     add("Attendance", list); add("Absent", list.filter((s: any) => s.Status === "Not voted"));
     add("Results", ranked.map((p: any) => ({ Number: p.id, Party: p.name, Leader: p.leader, Votes: p.votes })));
     add("Log", logs.map((l: any) => ({ Time: l.at, Account: l.who, Action: l.what })));
@@ -77,29 +103,31 @@ export default function Admin({ token, info }: { token: string; info: Info }) {
       <button disabled={live} onClick={() => { unlockSound(); beep(); setTesting(true); }}>Test</button>
       <span role="status">{msg || error}</span>
     </div>
+    {info.status !== "stopped" && <AddStudent token={token} classes={classes} />}
     {classes.filter((c: any) => c.help).map((c: any) => <p className="alert" key={c.id}>Class {c.label} needs help. Send a technician.</p>)}
     <div className="turnout panel">
       <div className="ring" style={{ background: `conic-gradient(var(--accent) ${percent}%, var(--track) 0)` }}><span>{percent}%</span></div>
-      <h2>{voted} voted, {total - voted} not yet, of {total}</h2>
+      <h2>{voted} students voted, {total - voted} not yet, of {total}</h2>
+      <p>Teachers voted: {teachersVoted} of {everyone.length - total}</p>
     </div>
     <div className="charts">
       <Bars title="Votes by party" rows={tally.map((p: any, i: number) => ({ label: p.name, value: p.votes, color: COLORS[i % COLORS.length] }))} />
-      <Bars title="Voted by class" rows={classes.map((c: any) => ({ label: c.label, value: c.voted, max: c.total }))} />
+      <Bars title="Students voted by class" rows={classes.map((c: any) => ({ label: c.label, value: c.voted, max: c.total }))} />
       {slots.length > 0 && <Columns title="Votes every 10 minutes" rows={slots} />}
     </div>
     <Cards parties={tally.map((p: any) => ({ ...info.parties.find(x => x.id === p.id)!, leader: `${p.votes} votes` }))} />
     <h3>Devices</h3>
-    <div className="devices">{classes.map((c: any) => <div key={c.id} className={c.state === "Active" ? "on" : ""}><b>{c.label}</b> {c.state}<br />{c.voted}/{c.total}</div>)}</div>
+    <div className="devices">{classes.map((c: any) => <div key={c.id} className={c.state === "Active" ? "on" : ""}><b>{c.label}</b> {c.state}<br />{c.voted}/{c.total}<br />Teacher: {c.teacher_voted ? "voted" : "not yet"}</div>)}</div>
     <h3>Final report</h3>
     <p>Stop the election, then all three teachers tick their names.</p>
     {TEACHERS.map(n => <label key={n}><input type="checkbox" checked={ok.includes(n)} onChange={e => setOk(e.target.checked ? [...ok, n] : ok.filter(x => x !== n))} /> {n}</label>)}
     <div className="controls"><button disabled={!ready} onClick={() => window.print()}>Save report as PDF</button><button disabled={!ready} onClick={excel}>Download Excel</button></div>
     {ready && <article className="panel">
       <h2>Ozone High School election report</h2>
-      <p>Voting ran from {at(info.starts)} to {at(info.ends)} (Addis Ababa time). Of {total} students, {voted} voted ({percent}%) and {total - voted} did not.</p>
-      <p>{!voted ? "No votes were cast." : tie ? `There is a tie at ${ranked[0].votes} votes between ${ranked.filter((p: any) => p.votes === ranked[0].votes).map((p: any) => p.name).join(" and ")}.` : `${ranked[0].name}, led by ${ranked[0].leader}, won with ${ranked[0].votes} votes${ranked[1] ? `, ahead of ${ranked[1].name} with ${ranked[1].votes}` : ""}.`}
+      <p>Voting ran from {at(info.starts)} to {at(info.ends)} (Addis Ababa time). Of {total} students, {voted} voted ({percent}%) and {total - voted} did not. {teachersVoted} teachers also voted. Each voter could choose 1 to 5 parties.</p>
+      <p>{!ranked[0]?.votes ? "No votes were cast." : tie ? `There is a tie at ${ranked[0].votes} votes between ${ranked.filter((p: any) => p.votes === ranked[0].votes).map((p: any) => p.name).join(" and ")}.` : `${ranked[0].name}, led by ${ranked[0].leader}, won with ${ranked[0].votes} votes${ranked[1] ? `, ahead of ${ranked[1].name} with ${ranked[1].votes}` : ""}.`}
         {peak && ` The busiest minute was ${at(peak[0])}, with ${peak[1]} votes.`}</p>
-      {slots.map(([label, n], i) => <p key={label}>From {label}, {n} students voted. {tally.map((p: any) => `${p.name}: ${sum(begin + i * 600000, begin + (i + 1) * 600000, p.id)}`).join(", ")}.</p>)}
+      {slots.map(([label, n], i) => <p key={label}>From {label}, {n} votes were cast. {tally.map((p: any) => `${p.name}: ${sum(begin + i * 600000, begin + (i + 1) * 600000, p.id)}`).join(", ")}.</p>)}
       <ol>{ranked.map((p: any) => <li key={p.id}>{p.name} ({p.leader}): {p.votes}</li>)}</ol>
       <p>Approved by {TEACHERS.join(", ")}. Made by Ozone students.</p>
     </article>}
